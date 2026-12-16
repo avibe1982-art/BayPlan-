@@ -109,6 +109,16 @@ class WorkBayCountTests(unittest.TestCase):
         self.assertEqual(totals["moves_20ft"], 1)
         self.assertEqual(totals["balconies"], 1)
 
+    def test_missing_parallel_slot_requires_a_three_letter_code_for_balcony(self):
+        for marker in ("ER", "GOAA"):
+            with self.subTest(marker=marker):
+                grouped = summarize_slots(
+                    [BaySlot(13, 4, 14, "under_deck", marker)]
+                )
+                totals = grouped["13-15"]["under_deck"]
+                self.assertEqual(totals["containers"], 1)
+                self.assertEqual(totals["balconies"], 0)
+
     def test_deck_totals_roll_up_without_double_counting_twins(self):
         grouped = summarize_slots(
             [

@@ -241,6 +241,7 @@ def annotate_pdf(raw, headers_by_page, grouped, totals, operation):
                 f"{totals['containers']} CONTAINERS"
                 f"  |  {totals['total_moves']} MOVES"
                 f"  |  {totals['twin_moves']} TWINS"
+                f"  |  {totals['balconies']} BALCONIES"
             )
             summary_font_size = 7.5
             summary_width = math.ceil(

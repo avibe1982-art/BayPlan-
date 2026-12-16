@@ -81,9 +81,15 @@ def summarize_slots(slots: list[BaySlot]) -> dict[str, dict[Deck, dict[str, int]
         right = positions.get((group_start + 2, row, tier, deck))
         left_code = bool(left and left.marker and left.marker.isalpha())
         right_code = bool(right and right.marker and right.marker.isalpha())
+        left_three_letter_code = bool(
+            left and left.marker and len(left.marker) == 3 and left.marker.isalpha()
+        )
+        right_three_letter_code = bool(
+            right and right.marker and len(right.marker) == 3 and right.marker.isalpha()
+        )
         left_plus = bool(left and left.marker == "+")
         right_plus = bool(right and right.marker == "+")
-        totals =         grouped[work_bay_label(group_start)][deck]
+        totals = grouped[work_bay_label(group_start)][deck]
 
         if group_start % 2 == 0:
             slot = left
@@ -106,7 +112,9 @@ def summarize_slots(slots: list[BaySlot]) -> dict[str, dict[Deck, dict[str, int]
             totals["containers"] += 1
             totals["containers_20ft"] += 1
             totals["moves_20ft"] += 1
-            if (left_code and right is None) or (right_code and left is None):
+            if (left_three_letter_code and right is None) or (
+                right_three_letter_code and left is None
+            ):
                 totals["balconies"] += 1
 
     return grouped
