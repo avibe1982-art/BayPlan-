@@ -8,7 +8,13 @@ import pymupdf as fitz
 import streamlit as st
 
 from bayplan_counts import add_totals, summarize_slots, summarize_totals, work_bay_label
-from bayplan_pdf import BayplanParseError, _grid_cells, parse_bayplan
+from bayplan_pdf import (
+    BayplanParseError,
+    _axis_labels,
+    _grid_cells,
+    _section_header,
+    parse_bayplan,
+)
 
 st.set_page_config(page_title='Bayplan Analyzer', page_icon='🚢', layout='wide')
 st.markdown('<style>html, body, [class*=\"css\"] {direction: rtl; text-align: right;} .stApp {direction: rtl;} </style>', unsafe_allow_html=True)
@@ -230,6 +236,29 @@ def _group_annotation_bands(page, page_groups):
     return bands
 
 
+def _group_grid_bounds(page, page_groups):
+    headers = [header for values in page_groups.values() for header in values]
+    words = page.get_text("words")
+    labels = {
+        (header["bay"], round(header["y"], 1)): _axis_labels(
+            words, header, headers
+        )
+        for header in headers
+    }
+    bounds = {}
+    for cell in _grid_cells(page):
+        header = _section_header(cell, headers, labels)
+        if header is None:
+            continue
+        group = work_bay_label(header["bay"])
+        if group not in bounds:
+            bounds[group] = [cell[1], cell[3]]
+        else:
+            bounds[group][0] = min(bounds[group][0], cell[1])
+            bounds[group][1] = max(bounds[group][1], cell[3])
+    return bounds
+
+
 def complete_bay_groups(grouped, headers_by_page):
     for headers in headers_by_page:
         for header in headers:
@@ -293,6 +322,11 @@ def annotate_pdf(raw, headers_by_page, grouped, totals, operation):
             group = work_bay_label(header["bay"])
             page_groups.setdefault(group, []).append(header)
         bands = _group_annotation_bands(page, page_groups)
+        grid_bounds = _group_grid_bounds(page, page_groups)
+        group_rows = {
+            group: sum(header["y"] for header in values) / len(values)
+            for group, values in page_groups.items()
+        }
 
         for group in page_groups:
             decks = grouped[group]
@@ -320,14 +354,21 @@ def annotate_pdf(raw, headers_by_page, grouped, totals, operation):
                     f"אין רוחב פנוי מספיק להצגת הסיכום של Bay {group}."
                 )
             row_y = round(center_y, 1)
-            row_values = sorted(
-                round(sum(item["y"] for item in values) / len(values), 1)
-                for values in page_groups.values()
-            )
-            next_row_y = next(
-                (value for value in row_values if value > row_y + 1),
-                page.rect.height - 4,
-            )
+            bounds = grid_bounds.get(group)
+            if bounds is None:
+                raise ValueError(
+                    f"לא נמצאה מסגרת Bay עבור הסיכום של {group}."
+                )
+            placement_bands = [(row_y + 2, bounds[0] - 2)]
+            earlier_rows = [
+                grid_bounds[other_group][1]
+                for other_group, other_row in group_rows.items()
+                if other_row < center_y - 1 and other_group in grid_bounds
+            ]
+            if earlier_rows:
+                placement_bands.append(
+                    (max(earlier_rows) + 4, row_y - 3)
+                )
             rect = None
             while font_size >= 4:
                 rect_width = math.ceil(
@@ -338,18 +379,23 @@ def annotate_pdf(raw, headers_by_page, grouped, totals, operation):
                     + 4
                 )
                 rect_height = math.ceil(font_size * 2.7)
-                rect = _find_clear_annotation_rect(
-                    page,
-                    occupancy,
-                    rect_width,
-                    rect_height,
-                    (band_left, band_right),
-                    (max(0, row_y - 20), next_row_y - 5),
-                    center_x,
-                    row_y + 15,
-                    reserved,
-                )
-                if rect:
+                for annotation_top, annotation_bottom in placement_bands:
+                    if annotation_bottom - annotation_top < rect_height:
+                        continue
+                    rect = _find_clear_annotation_rect(
+                        page,
+                        occupancy,
+                        rect_width,
+                        rect_height,
+                        (band_left, band_right),
+                        (annotation_top, annotation_bottom),
+                        center_x,
+                        (annotation_top + annotation_bottom) / 2,
+                        reserved,
+                    )
+                    if rect:
+                        break
+                if rect is not None:
                     break
                 font_size = round(font_size - 0.2, 1)
             if rect is None:

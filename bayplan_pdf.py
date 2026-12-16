@@ -25,7 +25,7 @@ def collect_bay_headers(page):
         )
         has_standalone_count = bay % 2 == 0 and any(
             abs(other[1] - y0) < 5
-            and 0 <= other[0] - x1 < 65
+            and 0 <= other[0] - x1 < 110
             and re.fullmatch(r"\d{1,3}/\d{1,3}", other[4].strip())
             for other in words
         )

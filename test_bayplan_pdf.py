@@ -2,7 +2,7 @@ import unittest
 
 import pymupdf
 
-from bayplan_pdf import _axis_labels, _grid_cells
+from bayplan_pdf import _axis_labels, _grid_cells, collect_bay_headers
 
 
 class BayplanPdfGeometryTests(unittest.TestCase):
@@ -37,6 +37,20 @@ class BayplanPdfGeometryTests(unittest.TestCase):
         labels = _axis_labels(page.get_text("words"), header, [header])
 
         self.assertIn(0, [value for _, value in labels])
+
+    def test_standalone_even_bay_headers_allow_distant_count_labels(self):
+        doc = pymupdf.open()
+        page = doc.new_page(width=220, height=160)
+        page.insert_text((20, 40), "50", fontsize=8)
+        page.insert_text((98, 40), "0/20", fontsize=8)
+        page.insert_text((20, 90), "62", fontsize=8)
+        page.insert_text((98, 90), "0/43", fontsize=8)
+        page.insert_text((20, 130), "10", fontsize=8)
+        page.insert_text((98, 145), "0/20", fontsize=8)
+
+        headers = collect_bay_headers(page)
+
+        self.assertEqual([header["bay"] for header in headers], [50, 62])
 
 
 if __name__ == "__main__":
