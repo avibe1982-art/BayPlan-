@@ -1,5 +1,6 @@
 import re
 from collections import defaultdict
+from statistics import median
 
 from bayplan_counts import BaySlot
 
@@ -50,10 +51,11 @@ def collect_bay_headers(page):
     return unique
 
 
-def _grid_cells(page):
+def _grid_cells(page, include_column_cells=True):
     horizontal = defaultdict(set)
     vertical = defaultdict(set)
     filled_cells = set()
+    column_outlines = set()
     for drawing in page.get_drawings():
         rect = drawing["rect"]
         if (
@@ -63,6 +65,12 @@ def _grid_cells(page):
         ):
             filled_cells.add(tuple(round(value, 1) for value in rect))
         for item in drawing["items"]:
+            if item[0] == "re":
+                outline = item[1]
+                if 6 <= outline.width <= 15 and outline.height > 15:
+                    column_outlines.add(
+                        tuple(round(value, 1) for value in outline)
+                    )
             if item[0] != "l":
                 continue
             start, end = item[1], item[2]
@@ -83,6 +91,28 @@ def _grid_cells(page):
         )
 
     cells = set(filled_cells)
+    if include_column_cells:
+        typical_height = (
+            median(cell[3] - cell[1] for cell in filled_cells)
+            if filled_cells
+            else None
+        )
+        for x0, top, x1, bottom in column_outlines:
+            edges = sorted(
+                y
+                for y in horizontal
+                if top - 0.3 <= y <= bottom + 0.3
+                and has_horizontal_edge(y, x0, x1)
+            )
+            for y0, y1 in zip(edges, edges[1:]):
+                if (
+                    6 <= y1 - y0 <= 15
+                    and (
+                        typical_height is None
+                        or y1 - y0 >= typical_height * 0.84
+                    )
+                ):
+                    cells.add((x0, y0, x1, y1))
     for (y0, y1), x_values in vertical.items():
         ordered_x = sorted(x_values)
         for index, x0 in enumerate(ordered_x):
@@ -381,7 +411,7 @@ def parse_bayplan(doc, discharge=True):
         headers = collect_bay_headers(page)
         if not headers:
             raise BayplanParseError("No Bay headers were detected on a PDF page")
-        cells = _grid_cells(page)
+        cells = _grid_cells(page, include_column_cells=False)
         pluses = _plus_centers(page)
         deck_lines = _red_deck_lines(page)
         if not cells or not deck_lines:
@@ -480,6 +510,12 @@ def parse_bayplan(doc, discharge=True):
                 )
             else:
                 unresolved_pluses += 1
+
+        for cell in _grid_cells(page):
+            slot = _assign_cell(cell, headers, deck_lines, labels, tier_axes)
+            if slot is not None:
+                key = (slot.bay, slot.row, slot.tier, slot.deck)
+                page_slots.setdefault(key, slot)
 
         slots.extend(page_slots.values())
 

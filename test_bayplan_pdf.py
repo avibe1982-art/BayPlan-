@@ -90,6 +90,20 @@ class BayplanPdfGeometryTests(unittest.TestCase):
 
         self.assertIsNotNone(_containing_cell(cells, 14, 23))
 
+    def test_empty_cells_inside_column_outline_are_detected(self):
+        doc = pymupdf.open()
+        page = doc.new_page(width=100, height=100)
+        page.draw_rect((10, 20, 20, 50))
+        for y in (20, 30, 40, 50):
+            page.draw_line((10, y), (20, y))
+
+        cells = _grid_cells(page)
+
+        self.assertIsNotNone(_containing_cell(cells, 15, 25))
+        self.assertIsNotNone(_containing_cell(cells, 15, 35))
+        self.assertIsNotNone(_containing_cell(cells, 15, 45))
+        self.assertIsNone(_containing_cell(cells, 15, 55))
+
     def test_plus_markers_at_both_document_scales(self):
         doc = pymupdf.open()
         page = doc.new_page(width=100, height=100)
@@ -124,6 +138,58 @@ class BayplanPdfGeometryTests(unittest.TestCase):
             slots, _ = parse_bayplan(doc, discharge=False)
 
         self.assertEqual(slots, [BaySlot(3, 1, 10, "under_deck", "SAV")])
+
+    def test_outlined_empty_partner_prevents_false_balcony(self):
+        doc = pymupdf.open()
+        page = doc.new_page(width=100, height=100)
+        page.insert_text((11, 25), "SAV", fontsize=4)
+        header = {"bay": 3, "x": 20, "y": 10}
+        occupied = (10, 19, 30, 30)
+        empty = (40, 19, 60, 30)
+
+        def grid_cells(page, include_column_cells=True):
+            return [occupied, empty] if include_column_cells else [occupied]
+
+        def assign_cell(cell, *args):
+            return BaySlot(3 if cell == occupied else 1, 1, 10, "under_deck")
+
+        with (
+            patch("bayplan_pdf.collect_bay_headers", return_value=[header]),
+            patch("bayplan_pdf._grid_cells", side_effect=grid_cells),
+            patch("bayplan_pdf._plus_centers", return_value=set()),
+            patch("bayplan_pdf._red_deck_lines", return_value=[15]),
+            patch("bayplan_pdf._tier_axis_labels", return_value=[]),
+            patch("bayplan_pdf._axis_labels", return_value=[]),
+            patch("bayplan_pdf._assign_cell", side_effect=assign_cell),
+        ):
+            slots, _ = parse_bayplan(doc, discharge=False)
+
+        self.assertIn(BaySlot(1, 1, 10, "under_deck"), slots)
+        self.assertEqual(summarize_totals(summarize_slots(slots))["balconies"], 0)
+
+    def test_group_annotation_starts_with_bay_label(self):
+        from app import annotate_pdf
+
+        slots = [BaySlot(3, 1, 10, "under_deck", "SAV")]
+        grouped = summarize_slots(slots)
+        totals = summarize_totals(grouped)
+        doc = pymupdf.open()
+        doc.new_page(width=842, height=595)
+        headers = [[{"bay": 3, "x": 100, "y": 40}]]
+
+        with (
+            patch("app._annotation_occupancy", return_value=None),
+            patch("app._group_grid_bounds", return_value={"01-03": [40, 80, 240, 200]}),
+            patch(
+                "app._find_clear_annotation_rect",
+                side_effect=[pymupdf.Rect(100, 10, 700, 30), pymupdf.Rect(50, 50, 230, 75)],
+            ),
+        ):
+            result = annotate_pdf(doc.tobytes(), headers, grouped, totals, "טעינה")
+
+        text = pymupdf.open(stream=result, filetype="pdf")[0].get_text()
+        self.assertIn("(Bay 1-3) U 1, D 0 = 1", text)
+        self.assertIn("TTL MOVES, 1 (0 TWINS)", text)
 
     def test_pdf_summary_includes_container_sizes_and_existing_totals(self):
         from app import annotate_pdf

@@ -290,13 +290,15 @@ def annotate_pdf(raw, headers_by_page, grouped, totals, operation):
             group_total = _group_deck_totals(decks)
             if group_total["containers"] == 0:
                 continue
+            bay_label = "-".join(str(int(bay)) for bay in group.split("-"))
+            prefix = f"(Bay {bay_label})"
             if group.isdigit() and int(group) % 2 == 0:
                 first_line = (
-                    f"{group} D {decks['on_deck']['containers']} "
+                    f"{prefix} D {decks['on_deck']['containers']} "
                 )
             else:
                 first_line = (
-                    f"{group} U {decks['under_deck']['containers']}, "
+                    f"{prefix} U {decks['under_deck']['containers']}, "
                     f"D {decks['on_deck']['containers']} "
                 )
             details = (
