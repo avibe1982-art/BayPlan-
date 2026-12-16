@@ -189,53 +189,6 @@ def _find_clear_annotation_rect(
     return best[1] if best else None
 
 
-def _group_annotation_bands(page, page_groups):
-    centers = {
-        group: sum(
-            header["x"] + (16 if header["bay"] % 2 else 0)
-            for header in headers
-        )
-        / len(headers)
-        for group, headers in page_groups.items()
-    }
-    bands = {}
-    for group, headers in page_groups.items():
-        row_y = sum(header["y"] for header in headers) / len(headers)
-        row_groups = sorted(
-            (
-                (other_group, center)
-                for other_group, center in centers.items()
-                if abs(
-                    sum(header["y"] for header in page_groups[other_group])
-                    / len(page_groups[other_group])
-                    - row_y
-                )
-                <= 1
-            ),
-            key=lambda item: item[1],
-        )
-        index = next(
-            i for i, (other_group, _) in enumerate(row_groups)
-            if other_group == group
-        )
-        center = centers[group]
-        if len(row_groups) == 1:
-            left, right = 0, page.rect.width
-        else:
-            left = (
-                (center + row_groups[index - 1][1]) / 2
-                if index
-                else center - (row_groups[1][1] - center) / 2
-            )
-            right = (
-                (center + row_groups[index + 1][1]) / 2
-                if index + 1 < len(row_groups)
-                else center + (center - row_groups[index - 1][1]) / 2
-            )
-        bands[group] = (left, right, center, row_y)
-    return bands
-
-
 def _group_grid_bounds(page, page_groups):
     headers = [header for values in page_groups.values() for header in values]
     words = page.get_text("words")
@@ -252,10 +205,12 @@ def _group_grid_bounds(page, page_groups):
             continue
         group = work_bay_label(header["bay"])
         if group not in bounds:
-            bounds[group] = [cell[1], cell[3]]
+            bounds[group] = [cell[0], cell[1], cell[2], cell[3]]
         else:
-            bounds[group][0] = min(bounds[group][0], cell[1])
-            bounds[group][1] = max(bounds[group][1], cell[3])
+            bounds[group][0] = min(bounds[group][0], cell[0])
+            bounds[group][1] = min(bounds[group][1], cell[1])
+            bounds[group][2] = max(bounds[group][2], cell[2])
+            bounds[group][3] = max(bounds[group][3], cell[3])
     return bounds
 
 
@@ -321,7 +276,6 @@ def annotate_pdf(raw, headers_by_page, grouped, totals, operation):
         for header in headers:
             group = work_bay_label(header["bay"])
             page_groups.setdefault(group, []).append(header)
-        bands = _group_annotation_bands(page, page_groups)
         grid_bounds = _group_grid_bounds(page, page_groups)
         group_rows = {
             group: sum(header["y"] for header in values) / len(values)
@@ -341,8 +295,16 @@ def annotate_pdf(raw, headers_by_page, grouped, totals, operation):
                 f"({group_total['twin_moves']} TWINS)"
             )
             lines = details.splitlines()
-            band_left, band_right, center_x, center_y = bands[group]
-            available_width = band_right - band_left - 4
+            center_y = group_rows[group]
+            row_y = round(center_y, 1)
+            bounds = grid_bounds.get(group)
+            if bounds is None:
+                raise ValueError(
+                    f"לא נמצאה מסגרת Bay עבור הסיכום של {group}."
+                )
+            grid_left, grid_top, grid_right, grid_bottom = bounds
+            center_x = (grid_left + grid_right) / 2
+            available_width = grid_right - grid_left - 4
             font_size = min(
                 5.2,
                 5.2
@@ -353,15 +315,9 @@ def annotate_pdf(raw, headers_by_page, grouped, totals, operation):
                 raise ValueError(
                     f"אין רוחב פנוי מספיק להצגת הסיכום של Bay {group}."
                 )
-            row_y = round(center_y, 1)
-            bounds = grid_bounds.get(group)
-            if bounds is None:
-                raise ValueError(
-                    f"לא נמצאה מסגרת Bay עבור הסיכום של {group}."
-                )
-            placement_bands = [(row_y + 2, bounds[0] - 2)]
+            placement_bands = [(row_y + 2, grid_top - 2)]
             earlier_rows = [
-                grid_bounds[other_group][1]
+                grid_bounds[other_group][3]
                 for other_group, other_row in group_rows.items()
                 if other_row < center_y - 1 and other_group in grid_bounds
             ]
@@ -369,35 +325,43 @@ def annotate_pdf(raw, headers_by_page, grouped, totals, operation):
                 placement_bands.append(
                     (max(earlier_rows) + 4, row_y - 3)
                 )
+            placement_bands.append((page.rect.y0 + 8, row_y - 3))
             rect = None
-            while font_size >= 4:
-                rect_width = math.ceil(
-                    max(
-                        font.text_length(line, fontsize=font_size)
-                        for line in lines
+            selected_font_size = font_size
+            for annotation_top, annotation_bottom in placement_bands:
+                candidate_font_size = font_size
+                while candidate_font_size >= 4:
+                    rect_width = math.ceil(
+                        max(
+                            font.text_length(line, fontsize=candidate_font_size)
+                            for line in lines
+                        )
+                        + 4
                     )
-                    + 4
-                )
-                rect_height = math.ceil(font_size * 2.7)
-                for annotation_top, annotation_bottom in placement_bands:
+                    rect_height = math.ceil(candidate_font_size * 2.7)
                     if annotation_bottom - annotation_top < rect_height:
+                        candidate_font_size = round(
+                            candidate_font_size - 0.2, 1
+                        )
                         continue
+                    x_left = round(center_x - rect_width / 2)
                     rect = _find_clear_annotation_rect(
                         page,
                         occupancy,
                         rect_width,
                         rect_height,
-                        (band_left, band_right),
+                        (x_left, x_left + rect_width),
                         (annotation_top, annotation_bottom),
                         center_x,
-                        (annotation_top + annotation_bottom) / 2,
+                        annotation_bottom - rect_height,
                         reserved,
                     )
                     if rect:
+                        selected_font_size = candidate_font_size
                         break
+                    candidate_font_size = round(candidate_font_size - 0.2, 1)
                 if rect is not None:
                     break
-                font_size = round(font_size - 0.2, 1)
             if rect is None:
                 raise ValueError(
                     f"אין מרווח פנוי להצגת הסיכום של Bay {group} בלי לכסות את התוכנית."
@@ -407,7 +371,7 @@ def annotate_pdf(raw, headers_by_page, grouped, totals, operation):
                 rect,
                 details,
                 fontname="hebo",
-                fontsize=font_size,
+                fontsize=selected_font_size,
                 lineheight=1.0,
                 align=1,
                 color=annotation_color,
