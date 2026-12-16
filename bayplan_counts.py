@@ -46,9 +46,18 @@ def _empty_totals() -> dict[str, int]:
 def summarize_slots(slots: list[BaySlot]) -> dict[str, dict[Deck, dict[str, int]]]:
     positions: dict[tuple[int, int, int, Deck], BaySlot] = {}
     groups: set[str] = set()
+    normalized_slots = [
+        BaySlot(
+            bay=slot.bay,
+            row=slot.row,
+            tier=slot.tier,
+            deck="on_deck" if slot.bay % 2 == 0 else slot.deck,
+            marker=slot.marker,
+        )
+        for slot in slots
+    ]
 
-    for slot in slots:
-        group_start = work_bay_start(slot.bay)
+    for slot in normalized_slots:
         key = (slot.bay, slot.row, slot.tier, slot.deck)
         if key in positions:
             raise ValueError(f"Duplicate slot position: {key}")
@@ -65,7 +74,7 @@ def summarize_slots(slots: list[BaySlot]) -> dict[str, dict[Deck, dict[str, int]
 
     pairs = {
         (slot.row, slot.tier, slot.deck, work_bay_start(slot.bay))
-        for slot in slots
+        for slot in normalized_slots
     }
     for row, tier, deck, group_start in pairs:
         left = positions.get((group_start, row, tier, deck))

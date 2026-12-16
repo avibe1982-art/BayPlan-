@@ -70,11 +70,12 @@ class WorkBayCountTests(unittest.TestCase):
                 BaySlot(38, 8, 4, "under_deck", "RTM"),
             ]
         )
-        totals = grouped["38"]["under_deck"]
+        totals = grouped["38"]["on_deck"]
         self.assertEqual(totals["containers"], 2)
         self.assertEqual(totals["containers_40ft"], 2)
         self.assertEqual(totals["moves_40ft"], 2)
         self.assertEqual(totals["twin_moves"], 0)
+        self.assertEqual(grouped["38"]["under_deck"]["containers"], 0)
 
     def test_code_opposite_plus_is_one_40ft_container_and_move(self):
         grouped = summarize_slots(

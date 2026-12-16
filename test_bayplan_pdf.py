@@ -2,7 +2,12 @@ import unittest
 
 import pymupdf
 
-from bayplan_pdf import _axis_labels, _grid_cells, collect_bay_headers
+from bayplan_pdf import (
+    _axis_labels,
+    _containing_cell,
+    _grid_cells,
+    collect_bay_headers,
+)
 
 
 class BayplanPdfGeometryTests(unittest.TestCase):
@@ -51,6 +56,12 @@ class BayplanPdfGeometryTests(unittest.TestCase):
         headers = collect_bay_headers(page)
 
         self.assertEqual([header["bay"] for header in headers], [50, 62])
+
+    def test_marker_must_be_inside_a_grid_cell(self):
+        cell = (10, 20, 24, 34)
+
+        self.assertEqual(_containing_cell([cell], 17, 27), cell)
+        self.assertIsNone(_containing_cell([cell], 25, 27))
 
 
 if __name__ == "__main__":

@@ -287,10 +287,18 @@ def annotate_pdf(raw, headers_by_page, grouped, totals, operation):
             group_total = _group_deck_totals(decks)
             if group_total["containers"] == 0:
                 continue
+            if group.isdigit() and int(group) % 2 == 0:
+                first_line = (
+                    f"{group} D - {decks['on_deck']['containers']}. "
+                )
+            else:
+                first_line = (
+                    f"{group} U - {decks['under_deck']['containers']}. "
+                    f"D - {decks['on_deck']['containers']}. "
+                )
             details = (
-                f"{group} | U - {decks['under_deck']['containers']}. "
-                f"D - {decks['on_deck']['containers']}. "
-                f"= {group_total['containers']}\nTTL MOVES, "
+                f"{first_line}= {group_total['containers']}\n"
+                f"TTL MOVES, "
                 f"{group_total['moves_20ft'] + group_total['moves_40ft']} "
                 f"({group_total['twin_moves']} TWINS)"
             )

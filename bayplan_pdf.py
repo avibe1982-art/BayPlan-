@@ -342,6 +342,17 @@ def _assign_cell(cell, headers, deck_lines, labels, tier_axes):
     )
 
 
+def _containing_cell(cells, x, y):
+    return next(
+        (
+            cell
+            for cell in cells
+            if cell[0] < x < cell[2] and cell[1] < y < cell[3]
+        ),
+        None,
+    )
+
+
 def parse_bayplan(doc, discharge=True):
     slots = []
     headers_by_page = []
@@ -389,27 +400,17 @@ def parse_bayplan(doc, discharge=True):
                 continue
             if discharge and token != "HBT":
                 continue
-            slot_key = None
-            if discharge:
-                marker_x = (word[0] + word[2]) / 2
-                marker_y = (word[1] + word[3]) / 2
-                cell = next(
-                    (
-                        candidate
-                        for candidate in cells
-                        if candidate[0] < marker_x < candidate[2]
-                        and candidate[1] < marker_y < candidate[3]
-                    ),
-                    None,
-                )
-                slot_key = assigned_cells.get(cell)
+            marker_x = (word[0] + word[2]) / 2
+            marker_y = (word[1] + word[3]) / 2
+            cell = _containing_cell(cells, marker_x, marker_y)
+            if not discharge and cell is None:
+                continue
+            slot_key = assigned_cells.get(cell) if discharge else None
             if slot_key is None:
                 slot = _assign_marker(
                     word, headers, deck_lines, labels, tier_axes, token
                 )
                 if slot is None:
-                    marker_x = (word[0] + word[2]) / 2
-                    marker_y = (word[1] + word[3]) / 2
                     if _section_header(
                         (marker_x, marker_y, marker_x, marker_y), headers, labels
                     ):
