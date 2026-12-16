@@ -24,7 +24,7 @@ def collect_bay_headers(page):
             for other in words
         )
         has_standalone_count = bay % 2 == 0 and any(
-            abs(other[1] - y0) < 5
+            abs((other[1] + other[3]) / 2 - (y0 + y1) / 2) < 3
             and 0 <= other[0] - x1 < 110
             and re.fullmatch(r"\d{1,3}/\d{1,3}", other[4].strip())
             for other in words
@@ -53,7 +53,15 @@ def collect_bay_headers(page):
 def _grid_cells(page):
     horizontal = defaultdict(set)
     vertical = defaultdict(set)
+    filled_cells = set()
     for drawing in page.get_drawings():
+        rect = drawing["rect"]
+        if (
+            drawing.get("fill") is not None
+            and 6 <= rect.width <= 15
+            and 6 <= rect.height <= 15
+        ):
+            filled_cells.add(tuple(round(value, 1) for value in rect))
         for item in drawing["items"]:
             if item[0] != "l":
                 continue
@@ -74,7 +82,7 @@ def _grid_cells(page):
             for left, right in horizontal.get(round(y, 1), ())
         )
 
-    cells = set()
+    cells = set(filled_cells)
     for (y0, y1), x_values in vertical.items():
         ordered_x = sorted(x_values)
         for index, x0 in enumerate(ordered_x):
@@ -89,12 +97,20 @@ def _grid_cells(page):
                 ):
                     cells.add((x0, y0, x1, y1))
     unique_cells = []
-    for cell in sorted(cells):
+    for cell in sorted(
+        cells, key=lambda value: (value[2] - value[0]) * (value[3] - value[1])
+    ):
         center_x = (cell[0] + cell[2]) / 2
         center_y = (cell[1] + cell[3]) / 2
         if not any(
             abs(center_x - (other[0] + other[2]) / 2) < 0.6
-            and abs(center_y - (other[1] + other[3]) / 2) < 0.6
+            and (
+                abs(center_y - (other[1] + other[3]) / 2) < 0.6
+                or (
+                    cell[1] <= other[1] + 0.3
+                    and cell[3] >= other[3] - 0.3
+                )
+            )
             for other in unique_cells
         ):
             unique_cells.append(cell)
@@ -110,7 +126,7 @@ def _plus_centers(page):
                 continue
             start, end = item[1], item[2]
             dx, dy = end.x - start.x, end.y - start.y
-            if abs(dy) < 0.15 and 3.5 <= abs(dx) <= 5.5:
+            if abs(dy) < 0.15 and 2.8 <= abs(dx) <= 6.2:
                 horizontal.add(
                     (
                         round((start.y + end.y) / 2, 1),
@@ -118,7 +134,7 @@ def _plus_centers(page):
                         round(max(start.x, end.x), 1),
                     )
                 )
-            elif abs(dx) < 0.15 and 3.5 <= abs(dy) <= 5.5:
+            elif abs(dx) < 0.15 and 2.8 <= abs(dy) <= 6.2:
                 vertical.add(
                     (
                         round((start.x + end.x) / 2, 1),
@@ -405,7 +421,7 @@ def parse_bayplan(doc, discharge=True):
             cell = _containing_cell(cells, marker_x, marker_y)
             if not discharge and cell is None:
                 continue
-            slot_key = assigned_cells.get(cell) if discharge else None
+            slot_key = assigned_cells.get(cell)
             if slot_key is None:
                 slot = _assign_marker(
                     word, headers, deck_lines, labels, tier_axes, token
@@ -438,18 +454,8 @@ def parse_bayplan(doc, discharge=True):
                 unresolved_markers += 1
 
         for x, y in pluses:
-            slot_key = None
-            if discharge:
-                cell = next(
-                    (
-                        candidate
-                        for candidate in cells
-                        if candidate[0] < x < candidate[2]
-                        and candidate[1] < y < candidate[3]
-                    ),
-                    None,
-                )
-                slot_key = assigned_cells.get(cell)
+            cell = _containing_cell(cells, x, y)
+            slot_key = assigned_cells.get(cell)
             if slot_key is None:
                 slot = _assign_marker(
                     (x, y, x, y, "+"),

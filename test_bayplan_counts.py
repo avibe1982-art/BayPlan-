@@ -109,6 +109,21 @@ class WorkBayCountTests(unittest.TestCase):
         self.assertEqual(totals["moves_20ft"], 1)
         self.assertEqual(totals["balconies"], 1)
 
+    def test_only_occupied_structurally_unpaired_slots_are_balconies(self):
+        grouped = summarize_slots(
+            [
+                BaySlot(3, 1, 10, "under_deck", "DMT"),
+                BaySlot(7, 4, 10, "under_deck", "LEH"),
+                BaySlot(3, 2, 10, "under_deck"),
+                BaySlot(3, 3, 10, "under_deck", "DMT"),
+                BaySlot(1, 3, 10, "under_deck"),
+                BaySlot(3, 4, 10, "under_deck", "DMT"),
+                BaySlot(1, 4, 10, "under_deck", "+"),
+            ]
+        )
+
+        self.assertEqual(summarize_totals(grouped)["balconies"], 2)
+
     def test_missing_parallel_slot_requires_a_three_letter_code_for_balcony(self):
         for marker in ("ER", "GOAA"):
             with self.subTest(marker=marker):

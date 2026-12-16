@@ -1,12 +1,16 @@
 import unittest
+from unittest.mock import patch
 
 import pymupdf
 
+from bayplan_counts import BaySlot
 from bayplan_pdf import (
     _axis_labels,
     _containing_cell,
     _grid_cells,
+    _plus_centers,
     collect_bay_headers,
+    parse_bayplan,
 )
 
 
@@ -57,11 +61,69 @@ class BayplanPdfGeometryTests(unittest.TestCase):
 
         self.assertEqual([header["bay"] for header in headers], [50, 62])
 
+    def test_row_numbers_near_a_bay_count_are_not_headers(self):
+        class Page:
+            def get_text(self, mode):
+                return [
+                    (150, 20, 158, 30, "03"),
+                    (160, 20, 172, 30, "(02)"),
+                    (100, 27, 105, 33, "12"),
+                    (180, 23, 195, 28, "20/28"),
+                ]
+
+        headers = collect_bay_headers(Page())
+
+        self.assertEqual([header["bay"] for header in headers], [3])
+
     def test_marker_must_be_inside_a_grid_cell(self):
         cell = (10, 20, 24, 34)
 
         self.assertEqual(_containing_cell([cell], 17, 27), cell)
         self.assertIsNone(_containing_cell([cell], 25, 27))
+
+    def test_filled_cells_are_detected_without_complete_border_lines(self):
+        doc = pymupdf.open()
+        page = doc.new_page(width=100, height=100)
+        page.draw_rect((10, 20, 17.8, 26.7), color=None, fill=(1, 1, 1))
+
+        cells = _grid_cells(page)
+
+        self.assertIsNotNone(_containing_cell(cells, 14, 23))
+
+    def test_plus_markers_at_both_document_scales(self):
+        doc = pymupdf.open()
+        page = doc.new_page(width=100, height=100)
+        page.draw_line((18.35, 20), (21.65, 20))
+        page.draw_line((20, 18.5), (20, 21.5))
+        page.draw_line((37.05, 40), (42.95, 40))
+        page.draw_line((40, 37.4), (40, 42.6))
+
+        centers = _plus_centers(page)
+
+        self.assertIn((20, 20), centers)
+        self.assertIn((40, 40), centers)
+
+    def test_loading_code_uses_containing_cell_not_nearby_tier(self):
+        doc = pymupdf.open()
+        page = doc.new_page(width=100, height=100)
+        page.insert_text((11, 25), "SAV", fontsize=4)
+        header = {"bay": 3, "x": 20, "y": 10}
+        cell = (10, 19, 30, 30)
+        correct_slot = BaySlot(3, 1, 10, "under_deck")
+        wrong_slot = BaySlot(3, 1, 12, "under_deck")
+        with (
+            patch("bayplan_pdf.collect_bay_headers", return_value=[header]),
+            patch("bayplan_pdf._grid_cells", return_value=[cell]),
+            patch("bayplan_pdf._plus_centers", return_value=set()),
+            patch("bayplan_pdf._red_deck_lines", return_value=[15]),
+            patch("bayplan_pdf._tier_axis_labels", return_value=[]),
+            patch("bayplan_pdf._axis_labels", return_value=[]),
+            patch("bayplan_pdf._assign_cell", return_value=correct_slot),
+            patch("bayplan_pdf._assign_marker", return_value=wrong_slot),
+        ):
+            slots, _ = parse_bayplan(doc, discharge=False)
+
+        self.assertEqual(slots, [BaySlot(3, 1, 10, "under_deck", "SAV")])
 
 
 if __name__ == "__main__":
