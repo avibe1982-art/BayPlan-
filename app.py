@@ -239,6 +239,8 @@ def annotate_pdf(raw, headers_by_page, grouped, totals, operation):
         if page_number == 0:
             summary = (
                 f"{totals['containers']} CONTAINERS"
+                f"  |  {totals['containers_20ft']} 20FT"
+                f"  |  {totals['containers_40ft']} 40FT"
                 f"  |  {totals['total_moves']} MOVES"
                 f"  |  {totals['twin_moves']} TWINS"
                 f"  |  {totals['balconies']} BALCONIES"
@@ -413,6 +415,10 @@ if uploaded:
             summary_columns[0].metric("מכולות", totals["containers"])
             summary_columns[1].metric("תנועות מנוף", totals["total_moves"])
             summary_columns[2].metric("Twin", totals["twin_moves"])
+
+            container_columns = st.columns(2)
+            container_columns[0].metric("מכולות 20ft", totals["containers_20ft"])
+            container_columns[1].metric("מכולות 40ft", totals["containers_40ft"])
 
             extra_columns = st.columns(3)
             extra_columns[0].metric("תנועות 20ft", totals["moves_20ft"])

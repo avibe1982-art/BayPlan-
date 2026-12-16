@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pymupdf
 
-from bayplan_counts import BaySlot
+from bayplan_counts import BaySlot, summarize_slots, summarize_totals
 from bayplan_pdf import (
     _axis_labels,
     _containing_cell,
@@ -124,6 +124,34 @@ class BayplanPdfGeometryTests(unittest.TestCase):
             slots, _ = parse_bayplan(doc, discharge=False)
 
         self.assertEqual(slots, [BaySlot(3, 1, 10, "under_deck", "SAV")])
+
+    def test_pdf_summary_includes_container_sizes_and_existing_totals(self):
+        from app import annotate_pdf
+
+        slots = [
+            BaySlot(13, 1, 10, "under_deck", "HBT"),
+            BaySlot(15, 1, 10, "under_deck", "HBT"),
+            BaySlot(13, 3, 10, "under_deck", "HBT"),
+            BaySlot(15, 3, 10, "under_deck", "+"),
+        ]
+        totals = summarize_totals(summarize_slots(slots))
+        doc = pymupdf.open()
+        doc.new_page(width=842, height=595)
+
+        result = annotate_pdf(doc.tobytes(), [[]], {}, totals, "טעינה")
+        output = pymupdf.open(stream=result, filetype="pdf")
+        text = output[0].get_text()
+
+        for expected in (
+            "3 CONTAINERS",
+            "2 20FT",
+            "1 40FT",
+            "2 MOVES",
+            "1 TWINS",
+            "0 BALCONIES",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, text)
 
 
 if __name__ == "__main__":
