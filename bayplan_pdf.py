@@ -51,17 +51,19 @@ def collect_bay_headers(page):
     return unique
 
 
-def _grid_cells(page, include_column_cells=True):
+def _grid_cells(page, include_column_cells=True, include_partial_cells=False):
     horizontal = defaultdict(set)
     vertical = defaultdict(set)
     filled_cells = set()
     column_outlines = set()
+    vertical_outlines = []
+    minimum_cell_height = 4 if include_partial_cells else 6
     for drawing in page.get_drawings():
         rect = drawing["rect"]
         if (
             drawing.get("fill") is not None
             and 6 <= rect.width <= 15
-            and 6 <= rect.height <= 15
+            and minimum_cell_height <= rect.height <= 15
         ):
             filled_cells.add(tuple(round(value, 1) for value in rect))
         for item in drawing["items"]:
@@ -80,9 +82,14 @@ def _grid_cells(page, include_column_cells=True):
                 horizontal[y].add(
                     (round(min(start.x, end.x), 1), round(max(start.x, end.x), 1))
                 )
-            elif abs(dx) < 0.15 and 6 <= abs(dy) <= 15:
+            elif abs(dx) < 0.15 and minimum_cell_height <= abs(dy) <= 15:
                 y0, y1 = sorted((round(start.y, 1), round(end.y, 1)))
                 vertical[(y0, y1)].add(round((start.x + end.x) / 2, 1))
+            elif abs(dx) < 0.15 and include_partial_cells and abs(dy) > 15:
+                y0, y1 = sorted((round(start.y, 1), round(end.y, 1)))
+                vertical_outlines.append(
+                    (round((start.x + end.x) / 2, 1), y0, y1)
+                )
 
     def has_horizontal_edge(y, x0, x1):
         return any(
@@ -90,10 +97,25 @@ def _grid_cells(page, include_column_cells=True):
             for left, right in horizontal.get(round(y, 1), ())
         )
 
+    for x, top, bottom in vertical_outlines:
+        edges = sorted(
+            y
+            for y, segments in horizontal.items()
+            if top - 0.3 <= y <= bottom + 0.3
+            and any(left <= x + 0.25 and right >= x - 0.25 for left, right in segments)
+        )
+        for y0, y1 in zip(edges, edges[1:]):
+            if minimum_cell_height <= y1 - y0 <= 15:
+                vertical[(y0, y1)].add(x)
+
     cells = set(filled_cells)
     if include_column_cells:
         typical_height = (
-            median(cell[3] - cell[1] for cell in filled_cells)
+            median(
+                cell[3] - cell[1]
+                for cell in filled_cells
+                if cell[3] - cell[1] >= 6
+            )
             if filled_cells
             else None
         )
@@ -106,10 +128,12 @@ def _grid_cells(page, include_column_cells=True):
             )
             for y0, y1 in zip(edges, edges[1:]):
                 if (
-                    6 <= y1 - y0 <= 15
+                    minimum_cell_height <= y1 - y0 <= 15
                     and (
                         typical_height is None
-                        or y1 - y0 >= typical_height * 0.84
+                        or y1 - y0 >= typical_height * (
+                            0.4 if include_partial_cells else 0.84
+                        )
                     )
                 ):
                     cells.add((x0, y0, x1, y1))
@@ -122,10 +146,28 @@ def _grid_cells(page, include_column_cells=True):
                     break
                 if width < 6:
                     continue
+                if not minimum_cell_height <= y1 - y0 <= 15:
+                    continue
                 if has_horizontal_edge(y0, x0, x1) and has_horizontal_edge(
                     y1, x0, x1
                 ):
                     cells.add((x0, y0, x1, y1))
+    if include_partial_cells:
+        filled_by_left = defaultdict(list)
+        for outer in filled_cells:
+            filled_by_left[round(outer[0])].append(outer)
+        cells = {
+            cell for cell in cells
+            if not any(
+                abs(cell[0] - outer[0]) <= 0.3
+                and abs(cell[2] - outer[2]) <= 0.3
+                and cell[1] >= outer[1] - 0.3
+                and cell[3] <= outer[3] + 0.3
+                and cell[3] - cell[1] < (outer[3] - outer[1]) * 0.8
+                for x in range(round(cell[0]) - 1, round(cell[0]) + 2)
+                for outer in filled_by_left[x]
+            )
+        }
     unique_cells = []
     for cell in sorted(
         cells, key=lambda value: (value[2] - value[0]) * (value[3] - value[1])
@@ -279,7 +321,7 @@ def _tier_axis_labels(words):
     return sorted(
         (x, round(y, 1), value)
         for x, labels in candidates.items()
-        if len({value for _, value in labels}) >= 12
+        if len({value for _, value in labels}) >= 6
         for y, value in labels
     )
 
@@ -399,6 +441,37 @@ def _containing_cell(cells, x, y):
     )
 
 
+def _split_merged_markers(word, chars, cells):
+    x0, y0, x1, y1 = word[:4]
+    word_chars = [
+        char for char in chars
+        if x0 - 0.1 <= (char["bbox"][0] + char["bbox"][2]) / 2 <= x1 + 0.1
+        and y0 - 0.1 <= (char["bbox"][1] + char["bbox"][3]) / 2 <= y1 + 0.1
+    ]
+    mapped = []
+    for char in word_chars:
+        left, top, right, bottom = char["bbox"]
+        cell = _containing_cell(cells, (left + right) / 2, (top + bottom) / 2)
+        mapped.append((cell, char["c"].upper()))
+    if len({cell for cell, _ in mapped if cell is not None}) < 2:
+        return []
+    if "".join(char for _, char in mapped) != word[4].strip().upper():
+        raise BayplanParseError("Could not separate overlapping container markers")
+    segments = []
+    for cell, char in mapped:
+        if cell is None:
+            raise BayplanParseError("Could not map a character in a container marker")
+        if segments and segments[-1][0] == cell:
+            segments[-1] = (cell, segments[-1][1] + char)
+        else:
+            segments.append((cell, char))
+    if len({cell for cell, _ in segments}) != len(segments) or any(
+        not re.fullmatch(r"[A-Z]{2,5}", token) for _, token in segments
+    ):
+        raise BayplanParseError("Could not separate container markers into grid cells")
+    return [(*cell, token) for cell, token in segments]
+
+
 def parse_bayplan(doc, discharge=True):
     slots = []
     headers_by_page = []
@@ -440,7 +513,24 @@ def parse_bayplan(doc, discharge=True):
             page_slots[key] = slot
             assigned_cells[cell] = key
 
+        marker_words = []
+        chars = None
         for word in words:
+            token = word[4].strip().upper()
+            if re.fullmatch(r"[A-Z]{6,}", token):
+                if chars is None:
+                    chars = [
+                        char
+                        for block in page.get_text("rawdict")["blocks"]
+                        for line in block.get("lines", [])
+                        for span in line["spans"]
+                        for char in span["chars"]
+                    ]
+                marker_words.extend(_split_merged_markers(word, chars, cells))
+            else:
+                marker_words.append(word)
+
+        for word in marker_words:
             token = word[4].strip().upper()
             if not re.fullmatch(r"[A-Z]{2,5}", token):
                 continue
