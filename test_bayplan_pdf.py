@@ -862,11 +862,12 @@ class BayplanPdfGeometryTests(unittest.TestCase):
         self.assertEqual(move_pairs[0], {
             "bays": "37-39 + 41-43", "value": 125, "start": 37,
         })
-        self.assertEqual(len(container_pairs), 6)
+        self.assertEqual(len(container_pairs), 4)
         self.assertNotIn("49-51", " ".join(pair["bays"] for pair in container_pairs))
+        pair_starts = (1, 5, 13, 17, 25, 29, 37, 41, 49, 53, 61, 65)
         many_adjacent = [
-            {"bay": f"{start:02d}-{start + 2:02d}", "containers": start, "moves": start}
-            for start in range(1, 33, 4)
+            {"bay": f"{start:02d}-{start + 2:02d}", "containers": 60, "moves": 60}
+            for start in pair_starts
         ]
         self.assertEqual(len(_top_bay_workloads(many_adjacent, "containers")), 6)
 
@@ -909,7 +910,7 @@ class BayplanPdfGeometryTests(unittest.TestCase):
                 if 733 <= drawing["rect"].y0 < 835
                 and abs(drawing["rect"].height - 16) < 0.1
             ]
-            self.assertEqual(len(table_rows), 12)
+            self.assertEqual(len(table_rows), 7)
             self.assertTrue(all(drawing["rect"].width <= 320 for drawing in table_rows))
             left_colors = {drawing["fill"] for drawing in table_rows if drawing["rect"].x0 < 590}
             right_colors = {drawing["fill"] for drawing in table_rows if drawing["rect"].x0 > 590}
@@ -967,6 +968,119 @@ class BayplanPdfGeometryTests(unittest.TestCase):
             _top_bay_workloads(active_across_boundary, "containers"),
             [{"bays": "53-55 + 57-59", "value": 300, "start": 53}],
         )
+
+    def test_workload_ranking_excludes_totals_at_or_below_fifty(self):
+        from app import _top_bay_workloads
+
+        rows = [
+            {"bay": "01-03", "containers": 25, "moves": 25},
+            {"bay": "05-07", "containers": 25, "moves": 26},
+            {"bay": "09-11", "containers": 0, "moves": 0},
+            {"bay": "13-15", "containers": 50, "moves": 51},
+            {"bay": "17-19", "containers": 0, "moves": 0},
+            {"bay": "21-23", "containers": 51, "moves": 50},
+            {"bay": "25-27", "containers": 0, "moves": 0},
+        ]
+        self.assertEqual(
+            _top_bay_workloads(rows, "containers"),
+            [{"bays": "21-23", "value": 51, "start": 21}],
+        )
+        self.assertEqual(
+            _top_bay_workloads(rows, "moves"),
+            [
+                {"bays": "01-03 + 05-07", "value": 51, "start": 1},
+                {"bays": "13-15", "value": 51, "start": 13},
+            ],
+        )
+        self.assertEqual(_top_bay_workloads(rows[:1], "containers"), [])
+
+    def test_workload_pairs_do_not_overlap_and_choose_highest_total(self):
+        from app import _top_bay_workloads
+
+        rows = [
+            {"bay": "37-39", "containers": 100, "moves": 20},
+            {"bay": "41-43", "containers": 200, "moves": 100},
+            {"bay": "45-47", "containers": 90, "moves": 150},
+            {"bay": "49-51", "containers": 80, "moves": 20},
+            {"bay": "53-55", "containers": 0, "moves": 0},
+        ]
+        self.assertEqual(
+            _top_bay_workloads(rows, "containers"),
+            [
+                {"bays": "37-39 + 41-43", "value": 300, "start": 37},
+                {"bays": "45-47 + 49-51", "value": 170, "start": 45},
+            ],
+        )
+        self.assertEqual(
+            _top_bay_workloads(rows, "moves"),
+            [{"bays": "41-43 + 45-47", "value": 250, "start": 41}],
+        )
+
+    def test_standalone_40ft_bays_in_accommodation_and_workloads(self):
+        from app import (
+            _accommodation_boundaries, _maximum_simultaneous_cranes,
+            _top_bay_workloads, combined_pdf,
+        )
+
+        bays = ["41-43", "45-47", "50", "53-55", "57-59", "62"]
+        boundaries = _accommodation_boundaries(bays)
+        self.assertIn(("45-47", "50"), boundaries)
+        self.assertIn(("50", "53-55"), boundaries)
+        self.assertIn(("57-59", "62"), boundaries)
+        self.assertNotIn(("45-47", "53-55"), boundaries)
+        rows = [
+            {"bay": bay, "containers": count, "moves": count}
+            for bay, count in zip(bays, (0, 60, 70, 0, 0, 0))
+        ]
+        boundary = ("45-47", "50")
+        self.assertEqual(len(_maximum_simultaneous_cranes(rows)), 1)
+        self.assertEqual(len(_maximum_simultaneous_cranes(rows, accommodation=boundary)), 2)
+        self.assertEqual(
+            _top_bay_workloads(rows, "containers", boundary),
+            [
+                {"bays": "50", "value": 70, "start": 50},
+                {"bays": "45-47", "value": 60, "start": 45},
+            ],
+        )
+        self.assertEqual(
+            _top_bay_workloads(rows, "containers"),
+            [{"bays": "45-47 + 50", "value": 130, "start": 45}],
+        )
+        self.assertEqual(
+            len(_maximum_simultaneous_cranes([
+                {"bay": "50", "containers": 60},
+                {"bay": "57-59", "containers": 60},
+            ])),
+            2,
+        )
+
+        grouped = summarize_slots([
+            BaySlot(45, 1, 10, "under_deck", "HBT"),
+            BaySlot(50, 1, 82, "on_deck", "HBT"),
+            BaySlot(53, 1, 10, "under_deck", "HBT"),
+        ])
+        grouped["45-47"]["under_deck"]["containers"] = 60
+        grouped["50"]["on_deck"]["containers"] = 70
+        grouped["53-55"]["under_deck"]["containers"] = 0
+        analysis = {"grouped": grouped, "totals": summarize_totals(grouped)}
+        with pymupdf.open(
+            stream=combined_pdf(analysis, None, boundary), filetype="pdf"
+        ) as output:
+            page = output[0]
+            low = page.search_for("45-47", clip=pymupdf.Rect(0, 288, 1032, 322))[0]
+            high = page.search_for("50", clip=pymupdf.Rect(0, 288, 1032, 322))[0]
+            marker = next(
+                drawing["rect"] for drawing in page.get_drawings()
+                if drawing["rect"].height == 272 and drawing["rect"].width == 6
+            )
+            self.assertLess(high.x1, marker.x0)
+            self.assertLess(marker.x1, low.x0)
+            self.assertEqual(
+                page.get_text(clip=pymupdf.Rect(55, 670, 1135, 697)).split()[-1], "2"
+            )
+            self.assertIn("50 : 70", page.get_text())
+            self.assertIn("45-47 : 60", page.get_text())
+            self.assertNotIn("45-47 + 50", page.get_text())
 
     def test_accommodation_separates_cranes_and_is_drawn_between_bays(self):
         from app import _maximum_simultaneous_cranes, combined_pdf

@@ -969,12 +969,17 @@ def _bay_start(label):
     return int(label.split("-")[0])
 
 
+def _bay_center(label):
+    start = _bay_start(label)
+    return start + 1 if "-" in label else start
+
+
 def _accommodation_boundaries(bays):
-    ordered = sorted(set(bays), key=_bay_start)
+    ordered = sorted(set(bays), key=lambda bay: (_bay_center(bay), _bay_start(bay)))
     return [
         (lower, higher)
         for lower, higher in zip(ordered, ordered[1:])
-        if _bay_start(higher) - _bay_start(lower) == 4
+        if _bay_center(higher) - _bay_center(lower) == 4
     ]
 
 
@@ -983,10 +988,10 @@ def _maximum_simultaneous_cranes(
     accommodation=None,
 ):
     def effective_position(row):
-        start = _bay_start(row["bay"])
-        if accommodation is not None and start >= _bay_start(accommodation[1]):
-            return start + 4
-        return start
+        center = _bay_center(row["bay"])
+        if accommodation is not None and center >= _bay_center(accommodation[1]):
+            return center + 4
+        return center
 
     eligible = sorted(
         (row for row in rows
@@ -1003,35 +1008,60 @@ def _maximum_simultaneous_cranes(
 
 
 def _top_bay_workloads(rows, value_key, accommodation=None, limit=6):
-    by_start = {_bay_start(row["bay"]): row for row in rows}
-    if not by_start:
+    by_center = defaultdict(list)
+    for row in rows:
+        by_center[_bay_center(row["bay"])].append(row)
+    if not by_center:
         return []
-    first_bay, last_bay = min(by_start), max(by_start)
-    boundary = _bay_start(accommodation[0]) if accommodation else None
-    results = []
-    for start, row in by_start.items():
+    first_bay, last_bay = min(by_center), max(by_center)
+    boundary = _bay_center(accommodation[0]) if accommodation else None
+    pairs = []
+    isolated = []
+    for row in rows:
+        center = _bay_center(row["bay"])
         value = row[value_key]
         if value is None or value <= 0:
             continue
         neighbors = []
-        for neighbor_start in (start - 4, start + 4):
-            if min(start, neighbor_start) == boundary:
+        for neighbor_center in (center - 4, center + 4):
+            if min(center, neighbor_center) == boundary:
                 continue
-            neighbor = by_start.get(neighbor_start)
-            if neighbor is None:
-                if first_bay <= neighbor_start <= last_bay:
+            adjacent_rows = by_center.get(neighbor_center, [])
+            if not adjacent_rows:
+                if first_bay <= neighbor_center <= last_bay:
                     neighbors.append(None)
                 continue
-            neighbors.append(neighbor[value_key])
-            if neighbor_start > start and neighbor[value_key] is not None and neighbor[value_key] > 0:
-                results.append({
-                    "bays": f'{row["bay"]} + {neighbor["bay"]}',
-                    "value": value + neighbor[value_key],
-                    "start": start,
-                })
+            for neighbor in adjacent_rows:
+                neighbor_value = neighbor[value_key]
+                neighbors.append(neighbor_value)
+                if neighbor_center > center and neighbor_value is not None and neighbor_value > 0:
+                    pairs.append({
+                        "bays": f'{row["bay"]} + {neighbor["bay"]}',
+                        "value": value + neighbor_value,
+                        "start": _bay_start(row["bay"]),
+                        "members": (row["bay"], neighbor["bay"]),
+                    })
         if all(neighbor == 0 for neighbor in neighbors):
-            results.append({"bays": row["bay"], "value": value, "start": start})
-    return sorted(results, key=lambda item: (-item["value"], item["start"]))[:limit]
+            isolated.append({
+                "bays": row["bay"], "value": value, "start": _bay_start(row["bay"]),
+            })
+
+    selected_pairs = []
+    used_bays = set()
+    for pair in sorted(pairs, key=lambda item: (-item["value"], item["start"])):
+        if any(bay in used_bays for bay in pair["members"]):
+            continue
+        selected_pairs.append(pair)
+        used_bays.update(pair["members"])
+
+    results = selected_pairs + isolated
+    return sorted(
+        (
+            {key: value for key, value in item.items() if key != "members"}
+            for item in results if item["value"] > 50
+        ),
+        key=lambda item: (-item["value"], item["start"]),
+    )[:limit]
 
 
 def combined_pdf(discharge, loading, accommodation=None):
@@ -1193,9 +1223,9 @@ def combined_pdf(discharge, loading, accommodation=None):
             )
 
             for title, pairs, x0, x1, row_fill, title_color in (
-                ("6 מחסנים או צמדים עם הכי הרבה מכולות", top_container_pairs,
+                ("עד 6 מחסנים או צמדים עם הכי הרבה מכולות", top_container_pairs,
                  155, 475, (0.83, 0.94, 0.91), "#147671"),
-                ("6 מחסנים או צמדים עם הכי הרבה תנועות", top_move_pairs,
+                ("עד 6 מחסנים או צמדים עם הכי הרבה תנועות", top_move_pairs,
                  715, 1035, (0.86, 0.91, 0.98), "#2e528c"),
             ):
                 hebrew(
